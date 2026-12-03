@@ -155,7 +155,7 @@ body:not(.full) #pmsg{bottom:12px; font-size:12px;}
 .ep .ed{font-size:12px; color:var(--dim); margin-left:10px;}
 
 /* ---------- settings ---------- */
-.scroll{flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:18px 16px 60px;}
+.scroll{flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:18px 16px 120px; scroll-behavior:smooth;}
 .sc{background:var(--p1); border:1px solid var(--line); border-radius:14px; padding:18px; max-width:680px; margin:0 auto 16px;}
 .sc h2{margin:0 0 4px; font-size:16px;}
 .hint{margin:0 0 12px; color:var(--dim); font-size:13px; line-height:1.5;}
@@ -308,6 +308,26 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
         </div>
 
         <div class="sc">
+          <h2>Sync across devices</h2>
+          <p class="hint">Push your playlists, favourites, and guide links to your Helper so you can pull them on your TV with a short code.</p>
+          <label>Sync code</label>
+          <input id="syncCode" type="text" placeholder="e.g. HOME" autocapitalize="characters" autocorrect="off" spellcheck="false">
+          <button class="btn" id="btnSyncPush">Save to cloud (from this device)</button>
+          <button class="btn alt" id="btnSyncPull">Load from cloud (to this device)</button>
+          <div class="status" id="stSync"></div>
+        </div>
+
+        <div class="sc">
+          <h2>Helper <span class="tag" id="helperTag">off</span></h2>
+          <p class="hint">Optional. Browsers can't play http:// links on a secure page, and many providers refuse web pages. The helper is a small free Cloudflare Worker you run yourself that fetches streams the way a normal player app would.</p>
+          <label>Helper address</label>
+          <input id="helperBox" type="url" placeholder="https://mytv-helper.yourname.workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn" id="saveHelper">Save &amp; test</button>
+          <div class="status" id="stHelper"></div>
+          <div class="hosts" id="hostsLine"></div>
+        </div>
+
+        <div class="sc">
           <h2>Add a playlist</h2>
           <label style="margin-top:10px">Name (optional)</label>
           <input id="plName" type="text" placeholder="e.g. Home, Sports, Provider 2">
@@ -360,26 +380,6 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
           <label>Guide link for this playlist</label>
           <input id="epgBox" type="url" placeholder="https://.../guide.xml.gz" autocapitalize="off" autocorrect="off" spellcheck="false">
           <button class="btn" id="saveEpg">Save &amp; reload guide</button>
-        </div>
-
-        <div class="sc">
-          <h2>Helper <span class="tag" id="helperTag">off</span></h2>
-          <p class="hint">Optional. Browsers can't play http:// links on a secure page, and many providers refuse web pages. The helper is a small free Cloudflare Worker you run yourself that fetches streams the way a normal player app would.</p>
-          <label>Helper address</label>
-          <input id="helperBox" type="url" placeholder="https://mytv-helper.yourname.workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false">
-          <button class="btn" id="saveHelper">Save &amp; test</button>
-          <div class="status" id="stHelper"></div>
-          <div class="hosts" id="hostsLine"></div>
-        </div>
-
-        <div class="sc">
-          <h2>Sync across devices</h2>
-          <p class="hint">Push your playlists, favourites, and guide links to your Helper so you can pull them on your TV with a short code.</p>
-          <label>Sync code</label>
-          <input id="syncCode" type="text" placeholder="e.g. HOME" autocapitalize="characters" autocorrect="off" spellcheck="false">
-          <button class="btn" id="btnSyncPush">Save to cloud (from this device)</button>
-          <button class="btn alt" id="btnSyncPull">Load from cloud (to this device)</button>
-          <div class="status" id="stSync"></div>
         </div>
 
         <div class="sc">
@@ -742,7 +742,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     if(v==="guide") renderGuide();
     if(v==="movies") ensureVod();
     if(v==="series") ensureSeries();
-    if(v==="settings"){ renderSaved(); updateEpgStatus(); }
+    if(v==="settings"){ renderSaved(); updateEpgStatus(); var sc=document.querySelector("#v-settings .scroll"); if(sc) sc.scrollTop=0; }
   }
   Array.prototype.forEach.call(document.querySelectorAll(".nb"),function(b){ b.onclick=function(){ showView(b.getAttribute("data-view")); }; });
 
@@ -1254,20 +1254,50 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     var r=el_.getBoundingClientRect(); return r.width>0&&r.height>0;
   }
   function firstFocusable(){
-    var sel={live:"#liveList .ch",guide:"#guideGrid .gp.cur, #guideGrid .gp",movies:"#vodGrid .card",series:"#serDetail:not(.hidden) .ep, #serGrid .card",settings:"#plList .pl, #v-settings .tab"}[S.view];
+    var sel={live:"#liveList .ch",guide:"#guideGrid .gp.cur, #guideGrid .gp",movies:"#vodGrid .card",series:"#serDetail:not(.hidden) .ep, #serGrid .card",settings:"#v-settings .scroll input, #v-settings .scroll button, #plList .pl, #v-settings .tab"}[S.view];
     var c=sel&&document.querySelector(sel);
     return c&&visible(c)?c:document.querySelector(".nb.on");
   }
+  function getScrollBox(el_){
+    for(var p=el_;p&&p!==document.body;p=p.parentElement){
+      if(p.classList&&(p.classList.contains("scroll")||p.classList.contains("chlist")||p.classList.contains("cats")||p.classList.contains("grid")||p.classList.contains("detail")||p.classList.contains("info")||p.classList.contains("ggrid"))){
+        return p;
+      }
+    }
+    return null;
+  }
+  function ensureVisibleInBox(target){
+    var box=getScrollBox(target);
+    if(!box){ try{target.scrollIntoView({block:"nearest",inline:"nearest"});}catch(e){} return; }
+    var br=box.getBoundingClientRect(), tr=target.getBoundingClientRect();
+    var padTop=36, padBot=48;
+    if(tr.top<br.top+padTop){
+      box.scrollTop-=(br.top+padTop-tr.top);
+    }else if(tr.bottom>br.bottom-padBot){
+      box.scrollTop+=(tr.bottom-(br.bottom-padBot));
+    }
+    if(tr.left<br.left+16){
+      box.scrollLeft-=(br.left+16-tr.left);
+    }else if(tr.right>br.right-16){
+      box.scrollLeft+=(tr.right-(br.right-16));
+    }
+  }
   function moveFocus(dir){
     var curEl=document.activeElement;
-    if(!curEl||curEl===document.body||!visible(curEl)){ var f=firstFocusable(); if(f){ f.focus(); try{f.scrollIntoView({block:"nearest"});}catch(e){} } return; }
+    if(!curEl||curEl===document.body||!visible(curEl)){ var f=firstFocusable(); if(f){ f.focus(); ensureVisibleInBox(f); } return; }
     // quick path for long lists
     if((dir==="up"||dir==="down")&&curEl.parentNode&&/(^| )(ch|ep|pl)( |$)/.test(curEl.className)){
       var sib=dir==="down"?curEl.nextElementSibling:curEl.previousElementSibling;
       while(sib&&sib.tabIndex!==0) sib=dir==="down"?sib.nextElementSibling:sib.previousElementSibling;
-      if(sib){ sib.focus(); try{sib.scrollIntoView({block:"nearest"});}catch(e){} return; }
+      if(sib){ sib.focus(); ensureVisibleInBox(sib); return; }
     }
+    var curBox=getScrollBox(curEl);
     var all=Array.prototype.filter.call(document.querySelectorAll(FOCUSABLE),visible);
+    // Keep vertical navigation inside the same scrollable container when possible (e.g. Settings .scroll)
+    if((dir==="up"||dir==="down")&&curBox){
+      var inBox=all.filter(function(e){ return getScrollBox(e)===curBox; });
+      if(inBox.length>1) all=inBox;
+    }
     var a=curEl.getBoundingClientRect(), ax=a.left+a.width/2, ay=a.top+a.height/2, best=null, bestS=1e15;
     all.forEach(function(e){
       if(e===curEl) return;
@@ -1284,7 +1314,9 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       if(best.classList.contains("cat")&&!curEl.classList.contains("cat")){ var on=best.parentNode.querySelector(".cat.on"); if(on) best=on; }
       if(best.classList.contains("nb")&&!curEl.classList.contains("nb")){ var non=document.querySelector(".nb.on"); if(non) best=non; }
       if(best.classList.contains("ch")&&!curEl.classList.contains("ch")&&!curEl.classList.contains("star")&&cur&&cur.kind==="live"){ liveRows.forEach(function(r){ if(r.c===cur.item) best=r.row; }); }
-      best.focus(); try{best.scrollIntoView({block:"nearest",inline:"nearest"});}catch(e){}
+      best.focus(); ensureVisibleInBox(best);
+    }else if((dir==="up"||dir==="down")&&curBox){
+      curBox.scrollTop+=(dir==="down"?160:-160);
     }
   }
   var BACK={27:1,461:1,10009:1,166:1,4:1};
@@ -1319,6 +1351,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     if(dir){
       if(typing&&(dir==="left"||dir==="right")) return;
       if(tag==="TEXTAREA"&&ae.value&&(dir==="up"&&ae.selectionStart>0||dir==="down"&&ae.selectionEnd<ae.value.length)) return;
+      if(typing&&(dir==="up"||dir==="down")){ ae.blur(); }
       e.preventDefault(); moveFocus(dir); return;
     }
     if(k===13&&ae&&ae!==document.body&&!typing&&tag!=="BUTTON"&&tag!=="SELECT"){ e.preventDefault(); ae.click(); }

@@ -373,6 +373,16 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
         </div>
 
         <div class="sc">
+          <h2>Sync across devices</h2>
+          <p class="hint">Push your playlists, favourites, and guide links to your Helper so you can pull them on your TV with a short code.</p>
+          <label>Sync code</label>
+          <input id="syncCode" type="text" placeholder="e.g. HOME" autocapitalize="characters" autocorrect="off" spellcheck="false">
+          <button class="btn" id="btnSyncPush">Save to cloud (from this device)</button>
+          <button class="btn alt" id="btnSyncPull">Load from cloud (to this device)</button>
+          <div class="status" id="stSync"></div>
+        </div>
+
+        <div class="sc">
           <h2>Data on this device</h2>
           <p class="hint">Playlists, favourites and watch positions are stored only in this browser.</p>
           <button class="btn danger" id="btnReset">Delete all MyTV data</button>
@@ -1400,10 +1410,60 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       save("helper",v); showHelperTag(); s.textContent="Helper is running ✓"; s.className="status ok";
     }).catch(function(e){ s.textContent="Couldn't reach it ("+niceErr(e)+")."; s.className="status err"; });
   };
+
+  // ================= cloud sync =================
+  $("syncCode").value=get("syncCode")||"";
+  $("btnSyncPush").onclick=function(){
+    var h=getHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
+    if(!h){ s.textContent="Turn on the Helper above first."; s.className="status err"; return; }
+    if(!code){ s.textContent="Enter a short sync code (e.g. HOME)."; s.className="status err"; return; }
+    save("syncCode",code);
+    s.textContent="Uploading…"; s.className="status wait";
+    var payload={
+      lists:readLists(),
+      active:get("active")||"",
+      favs:getJ("favs",[]),
+      epgOverride:getJ("epgOverride",{}),
+      pos:getJ("pos",{})
+    };
+    fetch(h+"/sync?code="+enc(code),{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload)
+    }).then(function(r){
+      if(!r.ok) return r.text().then(function(t){ throw new Error(t||("HTTP "+r.status)); });
+      s.textContent="Saved to cloud under code "+code+" ✓"; s.className="status ok";
+    }).catch(function(e){
+      s.textContent="Sync failed ("+niceErr(e)+")."; s.className="status err";
+    });
+  };
+  $("btnSyncPull").onclick=function(){
+    var h=getHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
+    if(!h){ s.textContent="Turn on the Helper above first."; s.className="status err"; return; }
+    if(!code){ s.textContent="Enter your sync code."; s.className="status err"; return; }
+    save("syncCode",code);
+    s.textContent="Downloading…"; s.className="status wait";
+    fetch(h+"/sync?code="+enc(code)).then(function(r){
+      if(!r.ok) return r.text().then(function(t){ throw new Error(t||("HTTP "+r.status)); });
+      return r.json();
+    }).then(function(data){
+      if(!data||!Array.isArray(data.lists)) throw new Error("invalid sync data");
+      writeLists(data.lists);
+      if(data.active) save("active",data.active);
+      if(Array.isArray(data.favs)){ favs=data.favs; saveJ("favs",favs); }
+      if(data.epgOverride) saveJ("epgOverride",data.epgOverride);
+      if(data.pos){ positions=data.pos; saveJ("pos",positions); }
+      s.textContent="Loaded "+data.lists.length+" playlist(s) ✓ Reloading…"; s.className="status ok";
+      setTimeout(function(){ location.reload(); },700);
+    }).catch(function(e){
+      s.textContent="Couldn't load ("+niceErr(e)+")."; s.className="status err";
+    });
+  };
+
   $("btnReset").onclick=function(){
     var b=this;
     if(!b._armed){ b._armed=true; b.textContent="Select again to delete everything"; setTimeout(function(){b._armed=false; b.textContent="Delete all MyTV data";},4000); return; }
-    ["lists","favs","recent","pos","active","helper","epgOverride","lastCh","lastM3U"].forEach(function(k){ try{localStorage.removeItem(k);}catch(e){} });
+    ["lists","favs","recent","pos","active","helper","epgOverride","lastCh","lastM3U","syncCode"].forEach(function(k){ try{localStorage.removeItem(k);}catch(e){} });
     location.reload();
   };
 

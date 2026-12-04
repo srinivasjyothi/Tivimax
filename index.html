@@ -584,25 +584,42 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
   // ================= Portal (Stalker / MAC) =================
   var STK_PATHS=["/portal.php","/stalker_portal/server/load.php","/server/load.php"];
   function stkOrigin(portal){return new URL(/^https?:\/\//i.test(portal)?portal:"http://"+portal).origin;}
+  function stkActionName(query){var m=/\baction=([^&]+)/.exec(query||""); return m?m[1]:"request";}
   function stkCall(ctx,query){
     var h={"X-Cookie":"mac="+ctx.mac+"; stb_lang=en_US; timezone=Asia/Kolkata"};
     if(ctx.token) h["X-Authorization"]="Bearer "+ctx.token;
-    return fetchText(ctx.base+"?"+query+"&JsHttpRequest=1-xml",{headers:h}).then(function(t){
-      var j; try{j=JSON.parse(t);}catch(e){throw new Error("the portal did not send a valid reply");}
-      return j&&j.js!==undefined?j.js:j;
+    var act=stkActionName(query);
+    return fetchResp(ctx.base+"?"+query+"&JsHttpRequest=1-xml",{headers:h}).then(function(r){return r.text();}).then(function(t){
+      var j;
+      try{j=JSON.parse(t);}catch(e){
+        var snippet=String(t||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim().slice(0,90);
+        throw new Error(act+" returned non-JSON"+(snippet?": "+snippet:""));
+      }
+      var js=j&&j.js!==undefined?j.js:j;
+      if(js&&typeof js==="object"&&js.error){
+        throw new Error(act+" rejected: "+String(js.error));
+      }
+      return js;
+    }).catch(function(e){
+      var msg=(e&&e.message)||String(e);
+      if(msg.indexOf(act)!==0) throw new Error(act+" failed ("+niceErr(e)+")");
+      throw e;
     });
   }
   function stkLogin(portal,mac){
     if(!getHelper()) return Promise.reject(new Error("portal logins need the Helper turned on"));
-    var origin=stkOrigin(portal), i=0, firstErr;
+    var origin=stkOrigin(portal), i=0, errs=[];
     function tryPath(){
-      if(i>=STK_PATHS.length) return Promise.reject(firstErr||new Error("could not log in"));
-      var ctx={base:origin+STK_PATHS[i++],mac:mac,token:""};
+      if(i>=STK_PATHS.length) return Promise.reject(new Error(errs.join(" | ")||"could not log in"));
+      var path=STK_PATHS[i++], ctx={base:origin+path,mac:mac,token:""};
       return stkCall(ctx,"type=stb&action=handshake&token=").then(function(js){
-        if(!js||!js.token) throw new Error("the portal did not accept this MAC address");
+        if(!js||!js.token) throw new Error("handshake returned no token on "+path);
         ctx.token=js.token;
         return stkCall(ctx,"type=stb&action=get_profile&hd=1&ver=ImageDescription:%200.2.18-r14-pub-250;%20PORTAL%20version:%205.5.0&num_banks=1&stb_type=MAG250&auth_second_step=1").catch(function(){return null;});
-      }).then(function(){return ctx;}).catch(function(e){firstErr=firstErr||e; return tryPath();});
+      }).then(function(){return ctx;}).catch(function(e){
+        errs.push(path+": "+((e&&e.message)||e));
+        return tryPath();
+      });
     }
     return tryPath();
   }
@@ -635,13 +652,29 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       });
     }).then(function(live){ if(!live.length) throw new Error("the portal returned no channels"); return {live:live}; });
   }
+  function cleanPortalCmd(rawCmd){
+    var cmd=String(rawCmd||"").trim();
+    cmd=cmd.replace(/^(ffmpeg|ffrt\d*|auto)\s+/i,"").trim();
+    var parts=cmd.split(/\s+/);
+    for(var i=0;i<parts.length;i++){ if(/^https?:\/\//i.test(parts[i])) return parts[i]; }
+    return cmd;
+  }
   function resolveStalker(c){
-    var s=c.stalker;
+    var s=c.stalker, cleanCmd=cleanPortalCmd(s.cmd);
     return stkLogin(s.portal,s.mac).then(function(ctx){
-      return stkCall(ctx,"type=itv&action=create_link&cmd="+enc(s.cmd)+"&series=&forced_storage=undefined&disable_ad=0&download=0");
+      var q="type=itv&action=create_link&cmd="+enc(cleanCmd)+"&series=&forced_storage=0&disable_ad=0&download=0";
+      return stkCall(ctx,q).catch(function(err){
+        if(cleanCmd!==String(s.cmd||"").trim()){
+          return stkCall(ctx,"type=itv&action=create_link&cmd="+enc(String(s.cmd||"").trim())+"&series=&forced_storage=0&disable_ad=0&download=0");
+        }
+        throw err;
+      });
     }).then(function(js){
-      var cmd=((js&&js.cmd)||"").replace(/^(ffmpeg|ffrt\d*|auto)\s+/i,"").trim();
-      if(!/^https?:\/\//i.test(cmd)) throw new Error("no playable address came back");
+      var raw=(js&&(js.cmd||js.url))||"";
+      var cmd=cleanPortalCmd(raw);
+      if(!/^https?:\/\//i.test(cmd)){
+        throw new Error("create_link returned no playable URL"+(raw?(" ("+raw.slice(0,80)+")"):""));
+      }
       return cmd;
     });
   }

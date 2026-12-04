@@ -57,7 +57,7 @@ input,textarea,select{background:var(--bg); border:1px solid var(--line); color:
 input:focus,textarea:focus,select:focus{border-color:var(--ac);}
 .bar input{flex:1; min-width:0;}
 .cnt{font-size:12px; color:var(--dim); white-space:nowrap;}
-.chlist{flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch;}
+.chlist{flex:1 1 0; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;}
 .ch{display:flex; align-items:center; padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer; outline:none;}
 .ch .num{width:36px; text-align:right; color:var(--dim); font-size:13px; flex-shrink:0; margin-right:12px;}
 .logo{width:52px; height:38px; border-radius:6px; background:var(--p2); object-fit:contain; flex-shrink:0;
@@ -309,7 +309,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
 
         <div class="sc">
           <h2>Sync across devices</h2>
-          <p class="hint">Push your playlists, favourites, and guide links to your Helper so you can pull them on your TV with a short code.</p>
+          <p class="hint">Push your playlists, helper settings, favourites, and guide links to your Cloud Helper so you can pull them on your TV with a short code.</p>
           <label>Sync code</label>
           <input id="syncCode" type="text" placeholder="e.g. HOME" autocapitalize="characters" autocorrect="off" spellcheck="false">
           <button class="btn" id="btnSyncPush">Save to cloud (from this device)</button>
@@ -318,11 +318,20 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
         </div>
 
         <div class="sc">
-          <h2>Helper <span class="tag" id="helperTag">off</span></h2>
-          <p class="hint">Optional. Browsers can't play http:// links on a secure page, and many providers refuse web pages. The helper is a small free Cloudflare Worker you run yourself that fetches streams the way a normal player app would.</p>
-          <label>Helper address</label>
+          <h2>Local PC Helper <span class="tag" id="localHelperTag">off</span></h2>
+          <p class="hint">Optional. Run a small proxy on your Windows PC (e.g. <code>http://192.168.1.10:8787</code>) so portals and streams that block Cloudflare IPs route through your home IP. When active, it takes priority for portals and HTTP streams.</p>
+          <label>Local PC helper address (http:// or https://)</label>
+          <input id="localHelperBox" type="url" placeholder="http://192.168.1.10:8787" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn" id="saveLocalHelper">Save &amp; test local helper</button>
+          <div class="status" id="stLocalHelper"></div>
+        </div>
+
+        <div class="sc">
+          <h2>Cloud Helper <span class="tag" id="helperTag">off</span></h2>
+          <p class="hint">Optional. Cloudflare Worker URL used for cloud sync and as a fallback proxy when the Local PC Helper is off or unreachable.</p>
+          <label>Cloud helper address (https://)</label>
           <input id="helperBox" type="url" placeholder="https://mytv-helper.yourname.workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false">
-          <button class="btn" id="saveHelper">Save &amp; test</button>
+          <button class="btn" id="saveHelper">Save &amp; test cloud helper</button>
           <div class="status" id="stHelper"></div>
           <div class="hosts" id="hostsLine"></div>
         </div>
@@ -363,7 +372,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
             <input id="fileBox" type="file" accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/x-mpegurl,application/vnd.apple.mpegurl,text/plain">
           </div>
           <div class="pane hidden" data-pane="portal">
-            <p class="hint" style="margin-top:12px">For providers that give a portal address and a MAC address. Needs the Helper below. Live channels only.</p>
+            <p class="hint" style="margin-top:12px">For providers that give a portal address and a MAC address. Uses Local PC Helper first if set, otherwise Cloud Helper. Live channels only.</p>
             <label>Portal address</label>
             <input id="pUrl" type="url" placeholder="http://portal.example.com/c/" autocapitalize="off" autocorrect="off" spellcheck="false">
             <label>MAC address</label>
@@ -416,19 +425,56 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
   var IS_APPLE=/iPhone|iPad|iPod/.test(UA)||(/Macintosh/.test(UA)&&navigator.maxTouchPoints>1)||
                (/Safari/.test(UA)&&!/Chrome|Chromium|CriOS|Android|Edg|OPR|SamsungBrowser/.test(UA));
 
-  // ================= helper (optional proxy) =================
-  function getHelper(){var h=(get("helper")||"").trim().replace(/\/+$/,""); return /^https:\/\//i.test(h)?h:"";}
-  function proxify(u,kind){var h=getHelper(); if(!h) return u; return h+(kind==="hls"?"/p.m3u8":"/s")+"?u="+enc(u);}
-  function showHelperTag(){var t=$("helperTag"), on=!!getHelper(); t.textContent=on?"on":"off"; t.className="tag"+(on?" on":"");}
+  // ================= helpers (Local PC + Cloud Worker) =================
+  function getCloudHelper(){var h=(get("helper")||"").trim().replace(/\/+$/,""); return /^https:\/\//i.test(h)?h:"";}
+  function getLocalHelper(){var h=(get("localHelper")||"").trim().replace(/\/+$/,""); return /^https?:\/\//i.test(h)?h:"";}
+  function getHelper(){return getLocalHelper()||getCloudHelper();}
+  function getHelpers(){
+    var out=[], lh=getLocalHelper(), ch=getCloudHelper();
+    if(lh) out.push(lh);
+    if(ch&&ch!==lh) out.push(ch);
+    return out;
+  }
+  function proxifyWith(base,u,kind){return base+(kind==="hls"?"/p.m3u8":"/s")+"?u="+enc(u);}
+  function proxify(u,kind){var h=getHelper(); if(!h) return u; return proxifyWith(h,u,kind);}
+  function showHelperTag(){
+    var t=$("helperTag"), on=!!getCloudHelper(); t.textContent=on?"on":"off"; t.className="tag"+(on?" on":"");
+    var lt=$("localHelperTag"), lon=!!getLocalHelper(); lt.textContent=lon?"on":"off"; lt.className="tag"+(lon?" on":"");
+  }
 
   // ================= network =================
-  // https links go direct first (helper as backup); http links on a secure page go through the helper.
+  // Tries Local PC Helper -> Cloud Helper (or direct first for HTTPS links), with automatic fallback.
   function fetchResp(url,opts){
-    var h=getHelper(), direct=function(){return fetch(url,opts||{});}, via=function(){return fetch(proxify(url,"txt"),opts||{});};
-    var first=direct, second=null;
-    if(h){ if(/^http:/i.test(url)&&location.protocol==="https:"){first=via;} else {second=via;} }
-    return first().then(function(r){ if(!r.ok&&second) return second(); return r; },function(e){ if(second) return second(); throw e; })
-      .then(function(r){ if(!r.ok) throw new Error("the server answered "+r.status); return r; });
+    var helpers=getHelpers(), direct=function(){return fetch(url,opts||{});};
+    var steps=[];
+    if(helpers.length){
+      if(/^http:/i.test(url)&&location.protocol==="https:"){
+        helpers.forEach(function(h){ steps.push(function(){return fetch(proxifyWith(h,url,"txt"),opts||{});}); });
+      }else{
+        steps.push(direct);
+        helpers.forEach(function(h){ steps.push(function(){return fetch(proxifyWith(h,url,"txt"),opts||{});}); });
+      }
+    }else{
+      steps.push(direct);
+    }
+    var idx=0, lastErr=null;
+    function next(){
+      if(idx>=steps.length) return Promise.reject(lastErr||new Error("request failed"));
+      var fn=steps[idx++];
+      return fn().then(function(r){
+        if(!r.ok){
+          lastErr=new Error("the server answered "+r.status);
+          if(idx<steps.length) return next();
+          throw lastErr;
+        }
+        return r;
+      },function(e){
+        lastErr=e;
+        if(idx<steps.length) return next();
+        throw e;
+      });
+    }
+    return next();
   }
   function fetchText(url,opts){return fetchResp(url,opts).then(function(r){return r.text();});}
   function fetchJSON(url,opts){return fetchText(url,opts).then(function(t){try{return JSON.parse(t);}catch(e){throw new Error("the server did not send a valid reply");}});}
@@ -443,7 +489,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     });
   }
   function niceErr(e){var m=(e&&e.message)||String(e); if(/load failed|failed to fetch|networkerror/i.test(m)) m="the connection was blocked or refused"; return m;}
-  function hint(){return getHelper()?"":" If this keeps failing, turn on the Helper (Settings).";}
+  function hint(){return getHelper()?"":" If this keeps failing, turn on Local PC Helper or Cloud Helper (Settings).";}
 
   // ================= M3U =================
   function attr(line,key){var m=line.match(new RegExp("\\b"+key+'="([^"]*)"',"i")); return m?m[1]:"";}
@@ -607,7 +653,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     });
   }
   function stkLogin(portal,mac){
-    if(!getHelper()) return Promise.reject(new Error("portal logins need the Helper turned on"));
+    if(!getHelper()) return Promise.reject(new Error("portal logins need Local PC Helper or Cloud Helper turned on"));
     var origin=stkOrigin(portal), i=0, errs=[];
     function tryPath(){
       if(i>=STK_PATHS.length) return Promise.reject(new Error(errs.join(" | ")||"could not log in"));
@@ -1077,10 +1123,25 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
   function useHlsJs(){return !IS_APPLE&&window.Hls&&Hls.isSupported();}
   function isFull(){return document.body.classList.contains("full");}
   function candidates(url){
-    if(/\.m3u8(\?|$)/i.test(url)) return [{kind:"hls",url:url}];
-    var list=[], m=url.match(/^(https?:\/\/[^\/]+)\/(?:live\/)?([^\/]+)\/([^\/]+)\/(\d+)(?:\.(?:ts|m3u8))?$/i);
-    if(m) list.push({kind:"hls",url:m[1]+"/live/"+m[2]+"/"+m[3]+"/"+m[4]+".m3u8"});
-    list.push({kind:"ts",url:url});
+    var list=[], seen={};
+    function add(k,u){
+      var key=k+"|"+u;
+      if(!seen[key]){ seen[key]=1; list.push({kind:k,url:u}); }
+    }
+    var m=url.match(/^(https?:\/\/[^\/]+)\/(?:live\/)?([^\/]+)\/([^\/]+)\/(\d+)(?:\.(?:ts|m3u8))?(\?.*)?$/i);
+    if(m){
+      var qs=m[5]||"";
+      add("hls",m[1]+"/live/"+m[2]+"/"+m[3]+"/"+m[4]+".m3u8"+qs);
+      add("ts",m[1]+"/live/"+m[2]+"/"+m[3]+"/"+m[4]+".ts"+qs);
+      add("ts",url);
+      return list;
+    }
+    if(/\.m3u8(\?|$)/i.test(url)){
+      add("hls",url);
+      add("ts",url.replace(/\.m3u8(\?|$)/i,".ts$1"));
+      return list;
+    }
+    add("ts",url);
     return list;
   }
   function vodCandidates(url){
@@ -1089,12 +1150,16 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     return [{kind:"file",url:url}];
   }
   function buildTries(url,kind){
-    var base=kind==="live"?candidates(url):vodCandidates(url), h=getHelper(), out=[];
+    var base=kind==="live"?candidates(url):vodCandidates(url), helpers=getHelpers(), out=[];
     var secure=location.protocol==="https:";
     base.forEach(function(t){
-      if(!h){ out.push({kind:t.kind,url:t.url,via:false}); return; }
-      if(/^http:/i.test(t.url)&&secure&&!IS_APPLE){ out.push({kind:t.kind,url:t.url,via:true}); return; }
-      out.push({kind:t.kind,url:t.url,via:false}); out.push({kind:t.kind,url:t.url,via:true});
+      if(!helpers.length){ out.push({kind:t.kind,url:t.url,via:null}); return; }
+      if(/^http:/i.test(t.url)&&secure&&!IS_APPLE){
+        helpers.forEach(function(h){ out.push({kind:t.kind,url:t.url,via:h}); });
+        return;
+      }
+      out.push({kind:t.kind,url:t.url,via:null});
+      helpers.forEach(function(h){ out.push({kind:t.kind,url:t.url,via:h}); });
     });
     return out;
   }
@@ -1133,16 +1198,17 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     function fail(){
       var m="Couldn't play this. "+notes.join(" · ")+".";
       var http=/^http:/i.test(item.url);
-      if(http&&!getHelper()&&location.protocol==="https:"&&!IS_APPLE) m+=" The link starts with http://, which this browser blocks on a secure page. Turn on the Helper in Settings.";
-      else if(!getHelper()) m+=" The provider may block web players. The Helper (Settings) can fix that.";
+      if(http&&!getHelper()&&location.protocol==="https:"&&!IS_APPLE) m+=" The link starts with http://, which this browser blocks on a secure page. Turn on Local PC Helper or Cloud Helper in Settings.";
+      else if(!getHelper()) m+=" The provider may block web players. Turn on Local PC Helper or Cloud Helper in Settings.";
       msg.textContent=m; msg.classList.remove("hidden");
     }
     function attempt(i){
       if(token!==playToken) return;
       cleanup();
       if(i>=tries.length){ fail(); return; }
-      var t=tries[i], src=t.via?proxify(t.url,t.kind==="hls"?"hls":"s"):t.url, moved=false, started=false;
-      var label=(t.kind==="hls"?"HLS":t.kind==="ts"?"TS":"File")+(t.via?" via helper":"");
+      var t=tries[i], src=t.via?proxifyWith(t.via,t.url,t.kind==="hls"?"hls":"s"):t.url, moved=false, started=false;
+      var viaTag=t.via?(t.via===getLocalHelper()?" via local PC":" via cloud"):"";
+      var label=(t.kind==="hls"?"HLS":t.kind==="ts"?"TS":"File")+viaTag;
       function bad(why){
         if(moved||token!==playToken) return;
         if(started){ msg.textContent="The stream stopped ("+why+"). Select the channel again to retry."; msg.classList.remove("hidden"); return; }
@@ -1323,6 +1389,8 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       var sib=dir==="down"?curEl.nextElementSibling:curEl.previousElementSibling;
       while(sib&&sib.tabIndex!==0) sib=dir==="down"?sib.nextElementSibling:sib.previousElementSibling;
       if(sib){ sib.focus(); ensureVisibleInBox(sib); return; }
+      var listBox=getScrollBox(curEl);
+      if(listBox){ listBox.scrollTop+=(dir==="down"?160:-160); return; }
     }
     var curBox=getScrollBox(curEl);
     var all=Array.prototype.filter.call(document.querySelectorAll(FOCUSABLE),visible);
@@ -1466,22 +1534,36 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     if(v) ov[S.entry.id]=v; else delete ov[S.entry.id];
     saveJ("epgOverride",ov); S.epgUrl=v||S.epgAuto; S.epg=null; S.epgErr=""; loadEPG();
   };
-  $("saveHelper").onclick=function(){
-    var v=$("helperBox").value.trim().replace(/\/+$/,""), s=$("stHelper");
-    if(!v){ save("helper",""); showHelperTag(); s.textContent="Helper turned off."; s.className="status ok"; return; }
-    if(!/^https:\/\//i.test(v)){ s.textContent="The helper address must start with https://"; s.className="status err"; return; }
-    s.textContent="Testing…"; s.className="status wait";
+  $("saveLocalHelper").onclick=function(){
+    var v=$("localHelperBox").value.trim().replace(/\/+$/,""), s=$("stLocalHelper");
+    if(!v){ save("localHelper",""); showHelperTag(); s.textContent="Local PC helper turned off."; s.className="status ok"; return; }
+    if(!/^https?:\/\//i.test(v)){ s.textContent="The local helper address must start with http:// or https://"; s.className="status err"; return; }
+    s.textContent="Testing local PC helper…"; s.className="status wait";
     fetch(v+"/").then(function(r){return r.text();}).then(function(t){
       if(t.indexOf("MyTV helper")<0) throw new Error("that address did not answer like the helper");
-      save("helper",v); showHelperTag(); s.textContent="Helper is running ✓"; s.className="status ok";
+      save("localHelper",v); showHelperTag(); s.textContent="Local PC helper is running ✓"; s.className="status ok";
+    }).catch(function(e){
+      save("localHelper",v); showHelperTag();
+      var extra=(location.protocol==="https:"&&/^http:/i.test(v))?" (Saved — note: HTTPS pages may block http:// local links unless allowed in browser site settings)":"";
+      s.textContent="Couldn't verify ("+niceErr(e)+")"+extra+"."; s.className="status err";
+    });
+  };
+  $("saveHelper").onclick=function(){
+    var v=$("helperBox").value.trim().replace(/\/+$/,""), s=$("stHelper");
+    if(!v){ save("helper",""); showHelperTag(); s.textContent="Cloud helper turned off."; s.className="status ok"; return; }
+    if(!/^https:\/\//i.test(v)){ s.textContent="The cloud helper address must start with https://"; s.className="status err"; return; }
+    s.textContent="Testing cloud helper…"; s.className="status wait";
+    fetch(v+"/").then(function(r){return r.text();}).then(function(t){
+      if(t.indexOf("MyTV helper")<0) throw new Error("that address did not answer like the helper");
+      save("helper",v); showHelperTag(); s.textContent="Cloud helper is running ✓"; s.className="status ok";
     }).catch(function(e){ s.textContent="Couldn't reach it ("+niceErr(e)+")."; s.className="status err"; });
   };
 
   // ================= cloud sync =================
   $("syncCode").value=get("syncCode")||"";
   $("btnSyncPush").onclick=function(){
-    var h=getHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
-    if(!h){ s.textContent="Turn on the Helper above first."; s.className="status err"; return; }
+    var h=getCloudHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
+    if(!h){ s.textContent="Turn on the Cloud Helper below first."; s.className="status err"; return; }
     if(!code){ s.textContent="Enter a short sync code (e.g. HOME)."; s.className="status err"; return; }
     save("syncCode",code);
     s.textContent="Uploading…"; s.className="status wait";
@@ -1490,7 +1572,8 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       active:get("active")||"",
       favs:getJ("favs",[]),
       epgOverride:getJ("epgOverride",{}),
-      pos:getJ("pos",{})
+      pos:getJ("pos",{}),
+      localHelper:getLocalHelper()
     };
     fetch(h+"/sync?code="+enc(code),{
       method:"POST",
@@ -1504,8 +1587,8 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
     });
   };
   $("btnSyncPull").onclick=function(){
-    var h=getHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
-    if(!h){ s.textContent="Turn on the Helper above first."; s.className="status err"; return; }
+    var h=getCloudHelper(), code=$("syncCode").value.trim().toUpperCase(), s=$("stSync");
+    if(!h){ s.textContent="Turn on the Cloud Helper below first."; s.className="status err"; return; }
     if(!code){ s.textContent="Enter your sync code."; s.className="status err"; return; }
     save("syncCode",code);
     s.textContent="Downloading…"; s.className="status wait";
@@ -1519,6 +1602,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
       if(Array.isArray(data.favs)){ favs=data.favs; saveJ("favs",favs); }
       if(data.epgOverride) saveJ("epgOverride",data.epgOverride);
       if(data.pos){ positions=data.pos; saveJ("pos",positions); }
+      if(typeof data.localHelper==="string") save("localHelper",data.localHelper);
       s.textContent="Loaded "+data.lists.length+" playlist(s) ✓ Reloading…"; s.className="status ok";
       setTimeout(function(){ location.reload(); },700);
     }).catch(function(e){
@@ -1529,7 +1613,7 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
   $("btnReset").onclick=function(){
     var b=this;
     if(!b._armed){ b._armed=true; b.textContent="Select again to delete everything"; setTimeout(function(){b._armed=false; b.textContent="Delete all MyTV data";},4000); return; }
-    ["lists","favs","recent","pos","active","helper","epgOverride","lastCh","lastM3U","syncCode"].forEach(function(k){ try{localStorage.removeItem(k);}catch(e){} });
+    ["lists","favs","recent","pos","active","helper","localHelper","epgOverride","lastCh","lastM3U","syncCode"].forEach(function(k){ try{localStorage.removeItem(k);}catch(e){} });
     location.reload();
   };
 
@@ -1537,7 +1621,9 @@ textarea{min-height:110px; resize:vertical; font-size:13px; line-height:1.4;}
 
   // ================= start =================
   (function init(){
-    $("helperBox").value=getHelper(); showHelperTag();
+    $("localHelperBox").value=getLocalHelper();
+    $("helperBox").value=getCloudHelper();
+    showHelperTag();
     var old=get("lastM3U");
     if(old&&!readLists().length){ try{ fromM3U(old); writeLists([{id:"paste-"+hash(old),type:"paste",name:"Pasted list",data:{text:old}}]); }catch(e){} save("lastM3U",""); }
     renderSaved();
